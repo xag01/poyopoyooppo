@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Poyo Poyo 2P Tetris</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body {
+    background: #111;
+    color: white;
+    font-family: Arial;
+    text-align: center;
+    margin: 0;
+    overflow: hidden;
+}
+canvas {
+    background: #000;
+    margin: 5px;
+    border: 2px solid #555;
+}
+#boards {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+}
+h2 { margin: 10px 0; }
+#stats { margin-top: 5px; }
+</style>
+</head>
+<body>
+<h2>Poyo Poyo 2-Player Tetris</h2>
+<div id="boards">
+    <div>
+        <canvas id="board1" width="300" height="600"></canvas>
+        <p>Player 1</p>
+        <p id="stats1"></p>
+    </div>
+    <div>
+        <canvas id="board2" width="300" height="600"></canvas>
+        <p>Player 2</p>
+        <p id="stats2"></p>
+    </div>
+</div>
+
+<script>
+const COLS=10, ROWS=20, SIZE=30;
+const colors=[null,"#00FFFF","#FFFF00","#AA00FF","#FFA500","#0000FF","#00FF00","#FF0000"];
+const pieces=[
+  [],[[1,1,1,1]],[[2,2],[2,2]],[[0,3,0],[3,3,3]],
+  [[4,0,0],[4,4,4]],[[0,0,5],[5,5,5]],[[0,6,6],[6,6,0]],[[7,7,0],[0,7,7]]
+];
+
+function createPlayer(canvas, statsId){
+    let ctx=canvas.getContext("2d");
+    let board=Array.from({length:ROWS},()=>Array(COLS).fill(0));
+    let bag=[];
+    let current=null;
+    let hold=null;
+    let holdUsed=false;
+    let score=0, level=1, lines=0;
+    let dropInterval=800, lastTime=0;
+    let garbageQueue=0;
+
+    function newBag(){
+        bag=[1,2,3,4,5,6,7];
+        for(let i=bag.length-1;i>0;i--){
+            let j=Math.floor(Math.random()*(i+1));
+            [bag[i],bag[j]]=[bag[j],bag[i]];
+        }
+    }
+
+    function spawn(){
+        if(bag.length===0) newBag();
+        let type=bag.pop();
+        current={matrix:pieces[type],x:3,y:0,type:type};
+        holdUsed=false;
+        if(collide()) gameOver();
+    }
+
+    function rotate(matrix){return matrix[0].map((_,i)=>matrix.map(r=>r[i]).reverse());}
+    function rotateCW(){let r=rotate(current.matrix);let prev=current.matrix;current.matrix=r;if(collide()) current.matrix=prev;}
+    function rotateCCW(){let r=rotate(rotate(rotate(current.matrix)));let prev=current.matrix;current.matrix=r;if(collide()) current.matrix=prev;}
+    function rotate180(){let r=rotate(rotate(current.matrix));let prev=current.matrix;current.matrix=r;if(collide()) current.matrix=prev;}
+    function moveLeft(){current.x--; if(collide()) current.x++;}
+    function moveRight(){current.x++; if(collide()) current.x--;}
+    function softDrop(){current.y++; if(collide()) current.y--;}
+    function hardDrop(){while(!collide()) current.y++; current.y--; merge(); clearLines(); spawn();}
+    function holdPiece(){if(holdUsed) return;if(!hold){hold=current.type;spawn();}else{let t=current.type;current={matrix:pieces[hold],x:3,y:0,type:hold};hold=t;} holdUsed=true;}
+
+    function collide(yOffset=0,xOffset=0,matrix=current.matrix){
+        for(let y=0;y<matrix.length;y++)
+            for(let x=0;x<matrix[y].length;x++)
+                if(matrix[y][x]){
+                    let nx=current.x+x+xOffset;
+                    let ny=current.y+y+yOffset;
+                    if(nx<0||nx>=COLS||ny>=ROWS||(ny>=0&&board[ny][nx])) return true;
+                }
+        return false;
+    }
+
+    function merge(){
+        current.matrix.forEach((row,y)=>{
+            row.forEach((val,x)=>{if(val) board[current.y+y][current.x+x]=val;});
+        });
+    }
+
+    function clearLines(){
+        let cleared=0;
+        outer: for(let y=ROWS-1;y>=0;y--){
+            for(let x=0;x<COLS;x++) if(!board[y][x]) continue outer;
+            board.splice(y,1); board.unshift(Array(COLS).fill(0));
+            cleared++;
+        }
+        if(cleared>0){
+            score+=100*cleared*level;
+            lines+=cleared;
+            level=Math.floor(lines/10)+1;
+        }
+        return cleared;
+    }
+
+    function addGarbage(n){
+        for(let i=0;i<n;i++){
+            board.shift();
+            let row=Array(COLS).fill(1);
+            let hole=Math.floor(Math.random()*COLS);
+            row[hole]=0;
+            board.push(row);
+        }
+    }
+
+    function drawMatrix(matrix,ox,oy,ghost=false){
+        matrix.forEach((row,y)=>{
+            row.forEach((val,x)=>{
+                if(val){
+                    ctx.fillStyle=ghost?"rgba(255,255,255,0.2)":colors[val];
+                    ctx.fillRect((x+ox)*SIZE,(y+oy)*SIZE,SIZE-1,SIZE-1);
+                }
+            });
+        });
+    }
+
+    function draw(){
+        ctx.fillStyle="#000"; ctx.fillRect(0,0,COLS*SIZE,ROWS*SIZE);
+        board.forEach((row,y)=>{
+            row.forEach((val,x)=>{
+                if(val){ctx.fillStyle=colors[val];ctx.fillRect(x*SIZE,y*SIZE,SIZE-1,SIZE-1);}
+            });
+        });
+        let ghostY=current.y;
+        while(!collide(1,0)) ghostY++; ghostY--;
+        drawMatrix(current.matrix,current.x,ghostY,true);
+        drawMatrix(current.matrix,current.x,current.y);
+        document.getElementById(statsId).innerText=`Score: ${score} | Level: ${level} | Lines: ${lines}`;
+    }
+
+    function update(time=0){
+        if(time-lastTime>dropInterval){
+            current.y++;
+            if(collide()){current.y--; merge(); let c=clearLines(); lastTime=time; spawn(); return c;}
+            lastTime=time;
+        }
+        draw();
+        requestAnimationFrame(update);
+        return 0;
+    }
+
+    function gameOver(){alert("Game Over! Score: "+score); board=Array.from({length:ROWS},()=>Array(COLS).fill(0)); score=0; lines=0; level=1; spawn();}
+
+    spawn();
+
+    return {board,current,ctx,update,moveLeft,moveRight,softDrop,hardDrop,rotateCW,rotateCCW,rotate180,holdPiece,addGarbage};
+}
+
+// Create two players
+const player1=createPlayer(document.getElementById("board1"),"stats1");
+const player2=createPlayer(document.getElementById("board2"),"stats2");
+
+// Handle keyboard for both players
+document.addEventListener("keydown",e=>{
+    switch(e.key){
+        // Player 1 (WASD + Q/E/Z/X)
+        case "a": player1.moveLeft(); break;
+        case "d": player1.moveRight(); break;
+        case "s": player1.softDrop(); break;
+        case "w": player1.rotateCW(); break;
+        case "q": player1.rotateCCW(); break;
+        case "e": player1.rotate180(); break;
+        case " ": player1.hardDrop(); break;
+        case "c": player1.holdPiece(); break;
+
+        // Player 2 (Arrow keys + Shift/Ctrl)
+        case "ArrowLeft": player2.moveLeft(); break;
+        case "ArrowRight": player2.moveRight(); break;
+        case "ArrowDown": player2.softDrop(); break;
+        case "ArrowUp": player2.rotateCW(); break;
+        case "Shift": player2.rotateCCW(); break;
+        case "Control": player2.rotate180(); break;
+        case "Enter": player2.hardDrop(); break;
+        case "m": player2.holdPiece(); break;
+    }
+});
+
+// Garbage mechanics
+function gameLoop(){
+    let cleared1=player1.update();
+    let cleared2=player2.update();
+    if(cleared1>0) player2.addGarbage(cleared1-1);
+    if(cleared2>0) player1.addGarbage(cleared2-1);
+    requestAnimationFrame(gameLoop);
+}
+
+gameLoop();
+</script>
+</body>
+</html>
